@@ -30,6 +30,19 @@ mock.module('nodemailer',{defaultExport:{createTransport:()=>({sendMail:async m=
 const {default:api}=await import('../netlify/functions/api.mjs');const {default:seo}=await import('../netlify/functions/seo.mjs');
 process.env.SITE_URL='https://directory.example';process.env.AUTH_SECRET='s'.repeat(40);process.env.ADMIN_USERNAME='administrator';process.env.ADMIN_PASSWORD='a-long-secure-password';process.env.GMAIL_USER='sender@example.com';process.env.GMAIL_APP_PASSWORD='dummy';
 const req=(path,body,cookie)=>new Request('https://directory.example'+path,{method:body?'POST':'GET',headers:{...(body?{origin:'https://directory.example','content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
+test('SESSION_SECRET fallback supports admin login and email registration',async()=>{
+ const originalAuth=process.env.AUTH_SECRET,originalSession=process.env.SESSION_SECRET;
+ delete process.env.AUTH_SECRET;process.env.SESSION_SECRET='s'.repeat(40);
+ try{
+  let login=await api(req('/api/admin/login',{username:'administrator',password:'a-long-secure-password'}),{ip:'session-secret-login'});assert.equal(login.status,200);
+  let signup=await api(req('/api/auth/send',{email:'alias@example.com'}),{ip:'session-secret-signup'});assert.equal(signup.status,200);
+ }finally{
+  if(originalAuth===undefined)delete process.env.AUTH_SECRET;else process.env.AUTH_SECRET=originalAuth;
+  if(originalSession===undefined)delete process.env.SESSION_SECRET;else process.env.SESSION_SECRET=originalSession;
+  state.sent.length=0;state.links.clear();state.admins.clear();
+ }
+});
+
 test('mocked end-to-end: verification, admin review, mail and SEO',async()=>{
  let unauth=await api(req('/api/admin/pending'),{ip:'1'});assert.equal(unauth.status,403);
  let send=await api(req('/api/auth/send',{email:'owner@example.com'}),{ip:'1'});assert.equal(send.status,200);assert.equal(state.sent.length,1);let token=state.sent[0].text.match(/token=([a-f0-9]{64})/)[1];
