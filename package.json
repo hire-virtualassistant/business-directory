@@ -11,7 +11,7 @@
   "dependencies": {
     "@netlify/database": "*",
     "nodemailer": "^7.0.0",
-    "sanitize-html": "^2.17.0"
+    "sanitize-html": "2.17.0"
   },
   "engines": {
     "node": ">=22"

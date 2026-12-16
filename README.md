@@ -17,8 +17,8 @@ A Netlify-hosted directory with verified-account submission, admin moderation, d
 
 | Variable | Purpose |
 | --- | --- |
-| `SITE_URL` | Exact public HTTPS origin, e.g. `https://directory.example` (no trailing path); used to build email verification links and OAuth redirects. `URL` is used as a fallback when set by Netlify. |
-| `AUTH_SECRET` or `SESSION_SECRET` | Random secret, minimum 32 characters; for example generate with `openssl rand -hex 32`. `AUTH_SECRET` is preferred; `SESSION_SECRET` is accepted as a compatibility fallback. Required for admin/user auth and encrypts the connected Gmail refresh token. Keep it stable and secret. If rotated, reconnect Gmail; existing encrypted Gmail tokens cannot be read with the new value. |
+| `SITE_URL` | Exact public HTTPS origin, e.g. `https://directory.example` (no trailing path); must be the same site used for login and OAuth redirect. `URL` is used as a fallback when set by Netlify. |
+| `AUTH_SECRET` | Random secret, minimum 32 characters; for example generate with `openssl rand -hex 32`. Required for auth and encrypts the connected Gmail refresh token. Keep it stable and secret. If rotated, reconnect Gmail; existing encrypted Gmail tokens cannot be read with the new value. |
 | `ADMIN_USERNAME` | Administrator username chosen by the site owner. |
 | `ADMIN_PASSWORD` | Administrator password chosen by the site owner, minimum 12 characters; use a strong randomly generated password. |
 | `GMAIL_CLIENT_ID` | Google OAuth web application client ID (for Connect Gmail). |
