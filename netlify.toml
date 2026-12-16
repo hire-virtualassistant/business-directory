@@ -1,0 +1,49 @@
+[build]
+  publish = "public"
+  command = "npm run build"
+[functions]
+  node_bundler = "esbuild"
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+[[redirects]]
+  from = "/sitemap.xml"
+  to = "/.netlify/functions/seo?route=sitemap"
+  status = 200
+[[redirects]]
+  from = "/robots.txt"
+  to = "/.netlify/functions/seo?route=robots"
+  status = 200
+[[redirects]]
+  from = "/llms.txt"
+  to = "/.netlify/functions/seo?route=llms"
+  status = 200
+[[redirects]]
+  from = "/business/*"
+  to = "/.netlify/functions/seo?route=business&slug=:splat"
+  status = 200
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+[[headers]]
+  for = "/admin-years"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+[[headers]]
+  for = "/admin-yars"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+[[headers]]
+  for = "/verify"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    Referrer-Policy = "no-referrer"

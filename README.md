@@ -1,1 +1,46 @@
-# business-directory
+# HyperPlay Arcade — business directory
+
+A Netlify-hosted directory with verified-account submission, admin moderation, dynamic server-rendered listing pages and Gmail notifications. This is a starter project; it is not deployed or security-certified. Read this file before launch.
+
+## Features
+- An automatically generated readable slug plus a unique ID suffix. The business form shows a preview. Changing the name changes its URL; edits return to pending and the old URL stops working. No automatic redirects are provided.
+- Approved listings get crawlable HTML, unique title/description, canonical URL, Open Graph/Twitter metadata and Organization JSON-LD generated from the submitted data. Pending, rejected and nonexistent listing URLs return 404. `/sitemap.xml` lists only approved businesses, home and directory; `/robots.txt` excludes admin/private areas. `/admin-years` also sends a noindex header. Search-engine indexing or rank cannot be guaranteed.
+- Email-link registration/sign-in; a link is single use and expires after 30 minutes. The **account email** is verified by this flow. A separately entered public business contact email, the business itself, logo, description and ownership are **not automatically verified**. Admin must check these before approving. Approval is a moderation decision, not a verification badge.
+- Admin username/password authentication, separate from user accounts; users, pending businesses, a seven-day review target, an llms.txt editor, Gmail connect/test and unsent approval-email retry. No auto-approval or guaranteed 7-day service level is implemented.
+- Approval emails go to the verified account email, not necessarily the separately entered business contact email. The approval and queued message are saved together. Delivery is attempted immediately; retry failures in the dashboard. A provider may accept a message but not deliver it. If a function is interrupted after Gmail accepts a message but before marking it sent, retry can create a duplicate. No background retry scheduler is included.
+- Public listings start empty. The old `public/seed.js` is retained as an **inactive, unverified example reference** and is not loaded, published as listings, or included in the sitemap. No invented emails, logos, verification labels, or claims have been added. Add real businesses only after independently verifying their details and obtaining suitable permission for their logos and images. Do not copy images from Google search without checking ownership, licence and hotlinking rights.
+
+## Netlify deployment
+1. Use Node 22 or newer. Push the project to a private GitHub repository and import it in Netlify. Build: `npm run build`; publish directory: `public` (already in `netlify.toml`). Install dependencies with `npm ci` locally. This project uses `@netlify/database` and PostgreSQL; ensure Netlify Database is available and provisioned for this site. See https://docs.netlify.com/build/data-and-storage/netlify-database/ .
+2. Apply **both** migrations in `netlify/database/migrations` to the same database, including `20261216000001_workflows.sql` when upgrading an existing installation. Verify migration status before serving traffic; take a backup first. Check the applicable Netlify Database CLI migration instructions for your environment. Never manually rerun the initial migration on an existing schema.
+3. In Netlify site settings set environment variables, scoped to the production site/functions (never commit secrets). Redeploy when changed:
+
+| Variable | Purpose |
+| --- | --- |
+| `SITE_URL` | Exact public HTTPS origin, e.g. `https://directory.example` (no trailing path); must be the same site used for login and OAuth redirect. `URL` is used as a fallback when set by Netlify. |
+| `AUTH_SECRET` | Random secret, minimum 32 characters; for example generate with `openssl rand -hex 32`. Required for auth and encrypts the connected Gmail refresh token. Keep it stable and secret. If rotated, reconnect Gmail; existing encrypted Gmail tokens cannot be read with the new value. |
+| `ADMIN_USERNAME` | Administrator username chosen by the site owner. |
+| `ADMIN_PASSWORD` | Administrator password chosen by the site owner, minimum 12 characters; use a strong randomly generated password. |
+| `GMAIL_CLIENT_ID` | Google OAuth web application client ID (for Connect Gmail). |
+| `GMAIL_CLIENT_SECRET` | Google OAuth client secret (for Connect Gmail). |
+| `GMAIL_USER` | Optional fallback sender email for environment-based OAuth or app password. Connected Gmail takes precedence. |
+| `GMAIL_REFRESH_TOKEN` | Optional fallback OAuth refresh token, obtained through Google consent for `GMAIL_USER`. Do not set if connecting via the dashboard unless a fallback is desired. |
+| `GMAIL_APP_PASSWORD` | Optional fallback Gmail App Password, instead of OAuth. Requires Google 2-Step Verification. |
+
+4. Visit `https://YOUR-DOMAIN/admin-years`; log in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`. `/admin-yars` is kept as an old alias. Admin sessions last eight hours; rotating the password alone does not immediately revoke existing sessions. Do not use a guessable password or treat the path as a security control.
+
+## Gmail OAuth setup
+1. In Google Cloud, configure an OAuth consent screen and create an OAuth **Web application** client. Add this exact authorized redirect URI: `https://YOUR-DOMAIN/api/admin/gmail/callback` (replace with your `SITE_URL`; no trailing slash). Set the client ID and secret in Netlify and redeploy. Follow Google's current consent-screen, test-user, application verification and publication requirements. Restricted scope review may be required. A configured client ID and secret do **not** mean that Google has verified the application.
+2. In the admin dashboard click **Connect Gmail**, choose the sending account and approve the Google consent screen. This requests `openid`, `email` and `https://mail.google.com/`. **The mail.google.com scope grants broad access to the Gmail mailbox, not send-only access.** Review the permissions before authorizing and use a dedicated mailbox. The refresh token is stored encrypted in the database with a key derived from `AUTH_SECRET`; the ID/secret stay in Netlify environment variables. The one-time authorization state expires after 10 minutes and is linked to an active admin session.
+3. On return, use **Test SMTP authentication**. The test checks SMTP authentication only; it does not prove inbox delivery. Create a test user and complete an entire submission/approval to verify delivery. Nodemailer refreshes OAuth access tokens automatically after consent. See https://nodemailer.com/smtp/oauth2 and https://developers.google.com/workspace/gmail/imap/xoauth2-protocol .
+4. Alternatively configure `GMAIL_USER` and `GMAIL_APP_PASSWORD` without connecting Gmail. When OAuth and an app password are both available, OAuth takes priority. Gmail quotas, spam filtering, consent restrictions and revocation can affect delivery; it is not a high-volume transactional mail service. SMTP credentials or client secret alone do not authorize access to an account.
+
+## Before accepting real users
+- Apply both migrations; deploy to a staging domain and test direct loading of a listing page, view its HTML source, inspect `sitemap.xml`, `robots.txt`, `llms.txt`, and check the noindex header on `/admin-years`. Submit sitemap to your search engine if desired.
+- Create a second user, verify the emailed link, submit a listing, check pending status, test non-admin access is denied, approve and check both the public page and the owner's approval email. Test failed SMTP and admin retry. Test editing and resubmitting. Configure the real public URL and test Google OAuth consent/callback and Gmail delivery. None of these live-provider or deployment steps have been run in this handoff.
+- Review business submissions and contact/image rights manually. Never mark an unknown listing as verified. Provide privacy policy, consent and data-retention/deletion procedures before collecting real personal data. Account email addresses, contact fields and email records need appropriate access controls and retention.
+- Obtain an independent security review. Add CAPTCHA/bot protection, robust distributed rate limiting, admin MFA, stronger session/credential rotation controls, monitoring/alerting, backups and restore drills, moderation tooling and accessibility review before production. Admin sessions/password auth and these rate limits are starter-level controls. Preview deployments can expose copied production data; isolate them. Google OAuth needs security review, particularly storage and rotation of the encryption secret.
+- Directory API and dashboard lists are currently capped at 500; add pagination/search for scale. The sitemap is not sharded and must be split before search-engine sitemap limits. `llms.txt` is public: do not put private information there. Third-party images load from their origin and may expose visitors' IPs. No image licence or business detail is verified by the software. No business email is sent a separate ownership-verification link.
+
+## Tests
+`npm run build` verifies required files. `npm test` checks utility functions and security/SEO assumptions. `npm run test:integration` runs a **mocked** API/Google/mail/database flow (Node 22+ experimental module mocking); it is not a live Postgres, Netlify, Google, Gmail or deliverability test. The code was also smoke-tested locally in a browser with mocked APIs.

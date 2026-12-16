@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {slugFor,pageFor,emailTemplate,descriptionFor} from '../netlify/functions/_shared/lib.mjs';
+import fs from 'node:fs';
+
+test('name produces a readable, unique and stable slug',()=>{assert.equal(slugFor('Café & Co','abcdef01-1234-1234-1234-123456789012'),'cafe-co-abcdef01');assert.equal(slugFor('!!!','01234567-1234-1234-1234-123456789012'),'business-01234567');assert.notEqual(slugFor('Same','abcdef01-1234'),slugFor('Same','abcdef02-1234'));});
+test('server page renders business specific SEO without injecting markup',()=>{let b={slug:'acme-12345678',name:'Acme <script>alert(1)</script>',category:'Food & drink',description:'<p>Fresh &amp; local</p>',email:'info@example.com',website:'https://example.com',cover:'https://example.com/cover.jpg',city:'Lahore',country:'Pakistan'};let html=pageFor(b,'https://directory.example');assert.match(html,/<title>Acme &lt;script&gt;/);assert.match(html,/name="description" content="Fresh &amp; local"/);assert.match(html,/rel="canonical" href="https:\/\/directory.example\/business\/acme-12345678"/);assert.match(html,/application\/ld\+json/);assert.ok(!html.includes('<script>alert(1)</script>'));assert.match(html,/og:image/);});
+test('fallback metadata does not claim verification',()=>{assert.match(descriptionFor({name:'Acme',category:'Food',city:'Lahore'}),/Acme/);assert.doesNotMatch(descriptionFor({name:'Acme',category:'Food'}),/verified/i)});
+test('email templates escape all untrusted values',()=>{let html=emailTemplate('<script>','<img>', 'Continue','https://example.com/?x=1&y=2');assert.ok(!html.includes('<script>'));assert.match(html,/&lt;img&gt;/);assert.match(html,/x=1&amp;y=2/)});
+test('admin pages are excluded from sitemap and review is server protected',()=>{const api=fs.readFileSync('netlify/functions/api.mjs','utf8'),seo=fs.readFileSync('netlify/functions/seo.mjs','utf8');assert.match(api,/await isAdmin\(sql,req\)/);assert.match(api,/owner_id=\$\{me.id\}/);assert.match(api,/status='pending'/);assert.match(seo,/WHERE status='approved'/);assert.match(seo,/Disallow: \/admin-years/);});
