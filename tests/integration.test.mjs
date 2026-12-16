@@ -1,6 +1,6 @@
 import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
-const state={links:new Map(),sessions:new Map(),admins:new Set(),outbox:new Map(),sent:[],approved:false,oauth:new Map(),settings:{}};
+const state={links:new Map(),sessions:new Map(),admins:new Set(),outbox:new Map(),sent:[],approved:false,oauth:new Map(),settings:{},ownerListing:null};
 const business={id:'abcdef01-1234-1234-1234-123456789012',slug:'sample-business-abcdef01',name:'Sample Business',category:'Technology',description:'<p>Useful details</p>',email:'business@example.com',website:'https://example.com',updated_at:new Date().toISOString()};
 async function sql(strings,...v){let q=strings.join('?').replace(/\s+/g,' ').trim();
  if(q.startsWith("SELECT key,value FROM site_settings"))return Object.entries(state.settings).map(([key,value])=>({key,value}));
@@ -8,6 +8,9 @@ async function sql(strings,...v){let q=strings.join('?').replace(/\s+/g,' ').tri
  if(q.startsWith('DELETE FROM oauth_states')){let admin=state.oauth.get(v[0]);state.oauth.delete(v[0]);return admin&&state.admins.has(admin)?[{token_hash:v[0]}]:[]}
  if(q.startsWith("INSERT INTO site_settings(key,value) VALUES ('gmail_email'")){state.settings.gmail_email=v[0];state.settings.gmail_refresh_token=v[1];return []}
  if(q.startsWith('INSERT INTO rate_limits'))return [{count:1}];
+ if(q.startsWith('SELECT id FROM businesses WHERE slug=')){let r=state.ownerListing;return r&&r.slug===v[0]&&(!q.includes('id<>?')||r.id!==v[1])?[{id:r.id}]:[]}
+ if(q.startsWith('SELECT id FROM businesses WHERE owner_id=')){let r=state.ownerListing;return r&&r.owner_id===v[0]?[{id:r.id}]:[]}
+ if(q.startsWith('INSERT INTO businesses(id,owner_id,slug,status')){state.ownerListing={id:v[0],owner_id:v[1],slug:v[2],status:'pending'};return []}
  if(q.startsWith('DELETE FROM verification_links WHERE email=')){state.links.clear();return []}
  if(q.startsWith('INSERT INTO verification_links')){state.links.set(v[0],v[1]);return []}
  if(q.startsWith('DELETE FROM verification_links WHERE token_hash=')){let email=state.links.get(v[0]);state.links.delete(v[0]);return email?[{email}]:[]}
@@ -33,7 +36,7 @@ const req=(path,body,cookie)=>new Request('https://directory.example'+path,{meth
 test('mocked end-to-end: verification, admin review, mail and SEO',async()=>{
  let unauth=await api(req('/api/admin/pending'),{ip:'1'});assert.equal(unauth.status,403);
  let send=await api(req('/api/auth/send',{email:'owner@example.com'}),{ip:'1'});assert.equal(send.status,200);assert.equal(state.sent.length,1);let token=state.sent[0].text.match(/token=([a-f0-9]{64})/)[1];
- let verified=await api(req('/api/auth/verify-link',{token}),{ip:'1'});assert.equal(verified.status,200);let reuse=await api(req('/api/auth/verify-link',{token}),{ip:'1'});assert.equal(reuse.status,400);
+ let verified=await api(req('/api/auth/verify-link',{token}),{ip:'1'});assert.equal(verified.status,200);let reuse=await api(req('/api/auth/verify-link',{token}),{ip:'1'});assert.equal(reuse.status,400);let userCookie=verified.headers.get('set-cookie').split(';')[0];let created=await api(req('/api/businesses',{name:'Local Sample',category:'Technology',email:'owner@example.com',description:'<h2>About</h2><p>Details</p>',website:'local.example'},userCookie),{ip:'1'});assert.equal(created.status,200);assert.equal((await created.json()).slug,'local-sample');let slugCheck=await api(req('/api/slug/check?name=Local%20Sample',null,userCookie),{ip:'1'});assert.equal((await slugCheck.json()).available,false);let second=await api(req('/api/businesses',{name:'Second Listing',category:'Technology',email:'owner@example.com'},userCookie),{ip:'1'});assert.equal(second.status,409);
  let wrong=await api(req('/api/admin/login',{username:'administrator',password:'wrong'}),{ip:'1'});assert.equal(wrong.status,401);
  let login=await api(req('/api/admin/login',{username:'administrator',password:'a-long-secure-password'}),{ip:'1'});assert.equal(login.status,200);let cookie=login.headers.get('set-cookie').split(';')[0];
  let queue=await api(req('/api/admin/pending',null,cookie),{ip:'1'});assert.equal((await queue.json()).businesses.length,1);

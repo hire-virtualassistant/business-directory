@@ -1,12 +1,11 @@
 import {getDatabase} from '@netlify/database';
 import nodemailer from 'nodemailer';
-import sanitizeHtml from 'sanitize-html';
 import crypto from 'node:crypto';
-import {hash,text as txt,emailOK,safeURL as url,slugFor,baseURL,emailTemplate} from './_shared/lib.mjs';
+import {hash,text as txt,emailOK,safeURL as url,slugFor,slugWithSuffix,safeHTML,baseURL,emailTemplate} from './_shared/lib.mjs';
 const json=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...headers}});
 const cookie=(req,name)=>{let m=(req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+name+'=([^;]+)'));return m?.[1]||''};
 const sessionCookie=(name,token,max=604800)=>`${name}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${max}`;
-const cleanHTML=x=>sanitizeHtml(txt(x,10000),{allowedTags:['p','br','b','strong','i','em','ul','ol','li'],allowedAttributes:{}});
+const cleanHTML=x=>safeHTML(txt(x,10000));
 const secretOK=()=>!!process.env.AUTH_SECRET && process.env.AUTH_SECRET.length>=32;
 async function limit(sql,key,max,mins){const rows=await sql`INSERT INTO rate_limits (key,count,reset_at) VALUES (${key},1,now()+(${mins} * interval '1 minute')) ON CONFLICT (key) DO UPDATE SET count=CASE WHEN rate_limits.reset_at < now() THEN 1 ELSE rate_limits.count+1 END,reset_at=CASE WHEN rate_limits.reset_at < now() THEN now()+(${mins} * interval '1 minute') ELSE rate_limits.reset_at END RETURNING count`;return Number(rows[0].count)<=max}
 async function current(sql,req){let token=cookie(req,'hp_session');if(!token)return null;let r=await sql`SELECT users.id,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=${hash(token)} AND expires_at>now()`;return r[0]||null}
@@ -18,6 +17,7 @@ async function transporter(sql){let {user,auth}=await mailConfig(sql);return {us
 async function send(sql,to,subject,body,label,link){let {user,transport}=await transporter(sql);return transport.sendMail({from:`HyperPlay Arcade <${user}>`,to,subject,text:`${body}\n\n${label}: ${link}\n\nHyperPlay Arcade`,html:emailTemplate(subject,body,label,link)});}
 async function sendOutbox(sql,id){let row=await sql`UPDATE mail_outbox SET status='sending',claimed_at=now(),attempts=attempts+1 WHERE id=${id} AND (status='pending' OR (status='sending' AND claimed_at<now()-interval '10 minutes')) RETURNING *`;if(!row.length)return false;let m=row[0];try{await send(sql,m.recipient,m.subject,m.body,m.button_label,m.button_url);await sql`UPDATE mail_outbox SET status='sent',sent_at=now(),last_error=NULL WHERE id=${id}`;return true}catch(e){console.error('Mail delivery failed',e.message);await sql`UPDATE mail_outbox SET status='pending',last_error='Delivery failed; check server logs and Gmail configuration.' WHERE id=${id}`;return false}}
 const constantEqual=(a,b)=>crypto.timingSafeEqual(Buffer.from(hash(a),'hex'),Buffer.from(hash(b),'hex'));
+async function uniqueSlug(sql,name,id){let base=slugFor(name),same=await sql`SELECT id FROM businesses WHERE slug=${base} AND id<>${id} LIMIT 1`;if(!same.length)return base;let short=slugWithSuffix(name,id),collision=await sql`SELECT id FROM businesses WHERE slug=${short} AND id<>${id} LIMIT 1`;if(!collision.length)return short;return `${base}-${String(id).replace(/-/g,'')}`;}
 export default async (req,context)=>{try{
  const {sql}=getDatabase(),u=new URL(req.url),path=u.pathname.replace(/^\/.netlify\/functions\/api/,'').replace(/^\/api/,'')||'/',method=req.method,ip=context.ip||req.headers.get('x-nf-client-connection-ip')||'unknown';
  if(!['GET','HEAD'].includes(method)){if(req.headers.get('origin')!==u.origin)return json({error:'Invalid request origin'},403)}
@@ -47,7 +47,7 @@ export default async (req,context)=>{try{
  if(path==='/auth/me'&&method==='GET'){let me=await current(sql,req),admin=await isAdmin(sql,req);return json({user:me?{email:me.email}:null,isAdmin:admin})}
  if(path==='/auth/logout'&&method==='POST'){let t=cookie(req,'hp_session');if(t)await sql`DELETE FROM sessions WHERE token_hash=${hash(t)}`;return json({ok:true},200,{'Set-Cookie':sessionCookie('hp_session','',0)})}
  if(path==='/admin/logout'&&method==='POST'){let t=cookie(req,'hp_admin');if(t)await sql`DELETE FROM admin_sessions WHERE token_hash=${hash(t)}`;return json({ok:true},200,{'Set-Cookie':sessionCookie('hp_admin','',0)})}
- if(path==='/businesses'&&method==='GET'){let rows=await sql`SELECT id,slug,name,category,email,phone,country,city,zipcode,address,website,logo,cover,description,services,created_at FROM businesses WHERE status='approved' ORDER BY created_at DESC LIMIT 500`;return json({businesses:rows})}
+ if(path==='/businesses'&&method==='GET'){let rows=await sql`SELECT id,slug,name,category,email,phone,country,city,zipcode,address,website,logo,cover,description,services,created_at FROM businesses WHERE status='approved' ORDER BY updated_at DESC,created_at DESC LIMIT 500`;return json({businesses:rows})}
  if(path.startsWith('/admin/')){
   if(!await isAdmin(sql,req))return json({error:'Admin login required.'},403);
   if(path==='/admin/pending'&&method==='GET'){let rows=await sql`SELECT b.*,u.email AS owner_email FROM businesses b JOIN users u ON u.id=b.owner_id WHERE b.status='pending' ORDER BY b.updated_at ASC LIMIT 500`;return json({businesses:rows})}
@@ -66,11 +66,12 @@ export default async (req,context)=>{try{
   return json({error:'Not found'},404);
  }
  let me=await current(sql,req);if(!me)return json({error:'Please sign in first.'},401);
+ if(path==='/slug/check'&&method==='GET'){let name=txt(u.searchParams.get('name'),120),id=txt(u.searchParams.get('id'),36),base=slugFor(name);if(!name)return json({available:false,slug:''});let rows=id?await sql`SELECT id FROM businesses WHERE slug=${base} AND id<>${id} LIMIT 1`:await sql`SELECT id FROM businesses WHERE slug=${base} LIMIT 1`;return json({available:!rows.length,slug:base});}
  if(path==='/mine'&&method==='GET'){let rows=await sql`SELECT * FROM businesses WHERE owner_id=${me.id} ORDER BY updated_at DESC`;return json({businesses:rows})}
  if(path==='/businesses'&&method==='POST'){
   if(!await limit(sql,'listing:'+me.id,30,60))return json({error:'Too many changes. Please try later.'},429);let name=txt(body.name,120),category=txt(body.category,60),email=txt(body.email,254).toLowerCase();if(!name||!category||!emailOK(email))return json({error:'Name, category and a valid business email are required.'},400);
   for(let k of ['website','logo','cover'])if(body[k]&&!url(body[k]))return json({error:`Enter a valid HTTP(S) ${k} URL.`},400);
-  let id=body.id?txt(body.id,36):crypto.randomUUID();if(!/^[0-9a-f-]{36}$/i.test(id))return json({error:'Invalid listing'},400);let slug=slugFor(name,id),phone=txt(body.phone,40),country=txt(body.country,80),city=txt(body.city,80),zip=txt(body.zipcode,30),address=txt(body.address,200),website=url(body.website),logo=url(body.logo),cover=url(body.cover),description=cleanHTML(body.description),services=txt(body.services,3000);
+  let id=body.id?txt(body.id,36):crypto.randomUUID();if(!/^[0-9a-f-]{36}$/i.test(id))return json({error:'Invalid listing'},400);if(!body.id){let owned=await sql`SELECT id FROM businesses WHERE owner_id=${me.id} LIMIT 1`;if(owned.length)return json({error:'Each account can submit one business listing. Edit your existing listing instead.'},409)}let slug=await uniqueSlug(sql,name,id),phone=txt(body.phone,40),country=txt(body.country,80),city=txt(body.city,80),zip=txt(body.zipcode,30),address=txt(body.address,200),website=url(body.website),logo=url(body.logo),cover=url(body.cover),description=cleanHTML(body.description),services=txt(body.services,3000);
   if(body.id){let rows=await sql`UPDATE businesses SET slug=${slug},name=${name},category=${category},email=${email},phone=${phone},country=${country},city=${city},zipcode=${zip},address=${address},website=${website},logo=${logo},cover=${cover},description=${description},services=${services},status='pending',updated_at=now() WHERE id=${id} AND owner_id=${me.id} RETURNING id`;if(!rows.length)return json({error:'Listing not found.'},404)}
   else await sql`INSERT INTO businesses(id,owner_id,slug,status,name,category,email,phone,country,city,zipcode,address,website,logo,cover,description,services) VALUES (${id},${me.id},${slug},'pending',${name},${category},${email},${phone},${country},${city},${zip},${address},${website},${logo},${cover},${description},${services})`;
   return json({ok:true,slug});
